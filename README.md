@@ -18,6 +18,8 @@ Design physical products with AI.
 
 # text-to-cad
 
+> **This fork** runs the same build123d part scripts on [look](https://github.com/stefangolas/look)'s `truck123d` kernel and renders them with `look`. See [look/README.md](look/README.md). Everything else is upstream `earthtojake/text-to-cad`.
+
 ## 🚀 Quickstart
 
 macOS and Linux:
