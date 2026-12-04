@@ -102,6 +102,27 @@ def _answer_look_shapes(fn, look_type):
     return check
 
 
+# `geo.cut_fuzzy` / `common_fuzzy` (w16, radial) drive OCC's BRepAlgoAPI with a
+# fuzzy value. For look shapes they run the kernel's exact boolean, the same
+# answer `fuse(..., tol=)` gives: the kernel decides near-coincidence by its own
+# graded rules rather than a caller's fuzz, and the request is kept on the
+# result as `requested_fuzzy`.
+_FUZZY_BOOLEANS = {"cut_fuzzy": "cut", "common_fuzzy": "intersect"}
+
+
+def _exact_for_look_shapes(fn, method, look_type):
+    def boolean(shape, tools, fuzzy=1e-3, *args, **kwargs):
+        if not isinstance(shape, look_type):
+            return fn(shape, tools, fuzzy, *args, **kwargs)
+        result = getattr(shape, method)(*tools)
+        result.requested_fuzzy = float(fuzzy)
+        solids = result.solids()
+        return solids[0] if len(solids) == 1 else result
+
+    boolean.__wrapped__ = fn
+    return boolean
+
+
 class _SoundnessFinder(importlib.abc.MetaPathFinder):
     """Loads upstream modules unchanged, then routes their OCC-only soundness
     helpers through the kernel for look shapes."""
@@ -128,6 +149,11 @@ class _SoundnessFinder(importlib.abc.MetaPathFinder):
                     fn = getattr(module, attr, None)
                     if callable(fn):
                         setattr(module, attr, _answer_look_shapes(fn, look_type))
+                if spec.name.rsplit(".", 1)[-1] == "geo":
+                    for attr, method in _FUZZY_BOOLEANS.items():
+                        fn = getattr(module, attr, None)
+                        if callable(fn):
+                            setattr(module, attr, _exact_for_look_shapes(fn, method, look_type))
 
         spec.loader = Loader()
         return spec
