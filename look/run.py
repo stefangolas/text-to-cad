@@ -59,7 +59,78 @@ def install_kernel():
     door._REALIZE = True
     sys.modules["build123d"] = door.install_truck_alias()
     sys.meta_path.insert(0, _StubFinder())
+    sys.meta_path.insert(0, _SoundnessFinder(door._Shape))
     return door
+
+
+# Upstream soundness helpers walk OCC topology (`TopExp`, `BRep_Tool`) and run
+# `BRepAlgoAPI_Check` on `shape.wrapped`. A look shape has no OCC topology:
+# its `wrapped` is a box built from the certified bounds, so those walks are
+# vacuous at best. Under OCP < 8 they fail to import `OCP.collections`, catch
+# the error and call every shape unsound, which makes `fuse_all` silently drop
+# operands. For a look shape the helpers below answer from the kernel instead:
+# `is_valid` is the realization's constructive certificate (a body whose
+# shells failed to close is refused at assembly, never certified), and every
+# solid must enclose positive volume. Any other shape runs upstream's check.
+_SOUNDNESS_HELPERS = {
+    "castings": ("is_sound", "_is_closed"),  # w16, radial
+    "geo": ("sound",),                       # w16, radial
+    "mvt_chrono": ("_bop_clean",),           # moonwatch
+}
+
+
+def _look_sound(shape):
+    valid = shape.is_valid
+    if callable(valid):
+        valid = valid()
+    if not valid:
+        return False
+    solids = shape.solids()
+    return bool(solids) and all(s.volume > 1e-9 for s in solids)
+
+
+def _answer_look_shapes(fn, look_type):
+    def check(shape, *args, **kwargs):
+        if isinstance(shape, look_type):
+            try:
+                return _look_sound(shape)
+            except Exception:  # noqa: BLE001 - upstream's contract: unsound, never raise
+                return False
+        return fn(shape, *args, **kwargs)
+
+    check.__wrapped__ = fn
+    return check
+
+
+class _SoundnessFinder(importlib.abc.MetaPathFinder):
+    """Loads upstream modules unchanged, then routes their OCC-only soundness
+    helpers through the kernel for look shapes."""
+
+    def __init__(self, look_type):
+        self.look_type = look_type
+
+    def find_spec(self, name, path, target=None):
+        helpers = _SOUNDNESS_HELPERS.get(name.rsplit(".", 1)[-1])
+        if helpers is None:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        if spec is None or spec.loader is None:
+            return spec
+        inner, look_type = spec.loader, self.look_type
+
+        class Loader(importlib.abc.Loader):
+            def create_module(self, spec):
+                return inner.create_module(spec)
+
+            def exec_module(self, module):
+                inner.exec_module(module)
+                for attr in helpers:
+                    fn = getattr(module, attr, None)
+                    if callable(fn):
+                        setattr(module, attr, _answer_look_shapes(fn, look_type))
+
+        spec.loader = Loader()
+        return spec
 
 
 def _passthrough(*a, **k):

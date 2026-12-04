@@ -31,6 +31,10 @@ python look/run.py models/examples/src/centrifugal_impeller.py --glb impeller.gl
 
 Each run prints one JSON line with `ok`, build and export seconds, the kernel's volume, face count and validity, or the error and the first script frame that raised it. The exit status is 0 on success. `--entry NAME` picks the function when it isn't named after the file.
 
+## Soundness checks
+
+Some upstream helpers check soundness by walking OCC topology: `castings.is_sound` and `_is_closed`, `geo.sound` (w16, radial) and `mvt_chrono._bop_clean` (moonwatch). A look shape has no OCC topology, so for a look shape `run.py` answers these from the kernel instead: the realization's constructive certificate (`is_valid`; a body whose shells do not close is refused at assembly, not certified) and positive volume for every solid. Other shapes still run upstream's check. Without this, the helpers fail on OCP 7's missing `OCP.collections`, call every shape unsound, and `fuse_all` silently drops operands.
+
 | Part | Build | Volume (mm³) | Faces |
 |---|---:|---:|---:|
 | `examples/circular_flange` | 3.0 s | 41,500.44 | 34 |
